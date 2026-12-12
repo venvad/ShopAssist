@@ -44,30 +44,37 @@ def versioned_collection(alias: str, version: int) -> str:
     return f"{alias}_v{version}"
 
 
-async def create_collection(
+async def ensure_collection(
     client: AsyncQdrantClient,
     name: str,
     dense_size: int,
     indexes: Mapping[str, models.PayloadSchemaType],
 ) -> None:
-    """Create a fresh index. A partial build must never be promoted by an alias switch."""
-    await client.create_collection(
-        name,
-        vectors_config={
-            DENSE_VECTOR: models.VectorParams(
-                size=dense_size, distance=models.Distance.COSINE, on_disk=True
-            )
-        },
-        sparse_vectors_config={
-            SPARSE_VECTOR: models.SparseVectorParams(modifier=models.Modifier.IDF)
-        },
-        quantization_config=models.ScalarQuantization(
-            scalar=models.ScalarQuantizationConfig(
-                type=models.ScalarType.INT8, quantile=0.99, always_ram=True
-            )
-        ),
-        metadata={"ingest_complete": False},
-    )
+    """Create the collection if missing and mark it incomplete until indexing finishes.
+
+    Re-running an interrupted version resets the marker and ensures payload indexes, so a failed
+    run can be repaired in place while incomplete builds stay blocked from alias promotion.
+    """
+    if not await client.collection_exists(name):
+        await client.create_collection(
+            name,
+            vectors_config={
+                DENSE_VECTOR: models.VectorParams(
+                    size=dense_size, distance=models.Distance.COSINE, on_disk=True
+                )
+            },
+            sparse_vectors_config={
+                SPARSE_VECTOR: models.SparseVectorParams(modifier=models.Modifier.IDF)
+            },
+            quantization_config=models.ScalarQuantization(
+                scalar=models.ScalarQuantizationConfig(
+                    type=models.ScalarType.INT8, quantile=0.99, always_ram=True
+                )
+            ),
+            metadata={"ingest_complete": False},
+        )
+    else:
+        await client.update_collection(name, metadata={"ingest_complete": False})
     for field_name, schema in indexes.items():
         await client.create_payload_index(name, field_name, field_schema=schema, wait=True)
 

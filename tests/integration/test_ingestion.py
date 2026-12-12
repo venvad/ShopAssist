@@ -70,12 +70,14 @@ async def test_first_run_loads_the_review_based_product_set(
     assert await deps.catalog.get_many(["B0FIX00031", "B0FIX00032"]) == {}
 
 
-async def test_existing_version_is_never_modified(deps: IngestDeps, settings: Settings) -> None:
+async def test_rerunning_a_version_is_idempotent(deps: IngestDeps, settings: Settings) -> None:
     await _run(deps, settings, 1)
 
-    with pytest.raises(IngestionError, match="already exists"):
-        await _run(deps, settings, 1)
+    report = await _run(deps, settings, 1)
 
+    assert report.catalog == CatalogCounts(written=0, unchanged=30)
+    assert report.points == {"products_v1": 30, "reviews_v1": 153}
+    assert report.aliases_created == []
     assert (await deps.qdrant.count("reviews", exact=True)).count == 153
 
 
@@ -190,6 +192,13 @@ async def test_failed_review_index_cannot_be_promoted(
     aliases = {a.alias_name: a.collection_name for a in (await deps.qdrant.get_aliases()).aliases}
     assert aliases == {"products": "products_v1", "reviews": "reviews_v1"}
 
+    # Re-running the same version repairs it and unlocks alias promotion.
+    monkeypatch.setattr(deps.qdrant, "upsert", upsert)
+    await _run(deps, settings, 2)
+    await switch_aliases(deps.qdrant, settings.qdrant, 2)
+    aliases = {a.alias_name: a.collection_name for a in (await deps.qdrant.get_aliases()).aliases}
+    assert aliases == {"products": "products_v2", "reviews": "reviews_v2"}
+
 
 async def test_failed_embedding_cannot_publish_a_catalog_or_aliases(
     deps: IngestDeps, settings: Settings, monkeypatch: pytest.MonkeyPatch
@@ -201,17 +210,22 @@ async def test_failed_embedding_cannot_publish_a_catalog_or_aliases(
     assert not (await deps.qdrant.get_aliases()).aliases
 
 
-async def test_reindex_cannot_change_the_live_price_before_switching(
+async def test_reindex_updates_changed_product_price_in_catalog_and_new_version(
     deps: IngestDeps, settings: Settings, tmp_path: Path
 ) -> None:
     await _run(deps, settings, 1)
     changed = tmp_path / "changed.jsonl"
     changed.write_text(PRODUCTS.read_text().replace("129.99", "149.99", 1))
-    with pytest.raises(IngestionError, match="catalog"):
-        await ingest(deps, 2, changed, REVIEWS, qdrant_settings=settings.qdrant, review_cap=8)
-    [original] = (await deps.catalog.get_many(["B0FIX00001"])).values()
-    assert str(original.price) == "129.99"
-    assert not await deps.qdrant.collection_exists("products_v2")
+
+    report = await ingest(deps, 2, changed, REVIEWS, qdrant_settings=settings.qdrant, review_cap=8)
+
+    assert report.catalog == CatalogCounts(written=1, unchanged=29)
+    [updated] = (await deps.catalog.get_many(["B0FIX00001"])).values()
+    assert str(updated.price) == "149.99"
+    payloads = {p["asin"]: p for p in await _payloads(deps.qdrant, "products_v2")}
+    assert payloads["B0FIX00001"]["price"] == 149.99
+    aliases = {a.alias_name: a.collection_name for a in (await deps.qdrant.get_aliases()).aliases}
+    assert aliases == {"products": "products_v1", "reviews": "reviews_v1"}
 
 
 async def test_no_matching_products_leaves_both_stores_empty(

@@ -99,7 +99,7 @@ flowchart LR
 - **Filters pushed inside `Prefetch`:** Filtering `price <= max_price` inside each prefetch stage means budget queries still return matches even when the unfiltered top 20 are all above the price cap.
 - **Review search:** `search_reviews` runs the same two prefetches, filtered to the given ASINs, and returns the fused order. It skips the Postgres fetch and the rerank, because the reviews are already scoped to a few products.
 - **Where product details come from:** Qdrant stores int8-quantized dense vectors (originals kept on disk for rescoring, ~4× less RAM) and minimal filter payloads. Titles, prices, images, and descriptions are hydrated in one Postgres query.
-- **Reindexing** builds fresh Qdrant collections for the same catalog. Only the two search aliases switch together. Postgres has one shared catalog, so switching back changes search results but cannot restore product metadata. See [the rebuild procedure](#rebuilding-the-index).
+- **Reindexing** builds a new versioned pair of Qdrant collections and switches both aliases together after evaluation. Re-running an interrupted version repairs it in place while incomplete builds stay blocked from alias promotion. Postgres holds one shared catalog, so rolling back aliases restores the old search indexes without reverting catalog metadata. See [the rebuild procedure](#rebuilding-the-index).
 
 ## Safety, concurrency, and reliability
 
@@ -225,7 +225,7 @@ The first successful build creates both aliases. To return to fixtures, run `mak
 
 ### Rebuilding the index
 
-Use a fresh version for each attempt. For an existing version 1, build version 2, evaluate it and promote it only if the evaluation passes.
+For an existing version 1, build version 2, evaluate it and promote it only if the evaluation passes. If a build is interrupted, re-running the same version upserts by deterministic point ID and completes it; changing the product set should use a new version so obsolete points aren't left behind.
 
 ```bash
 make ingest VERSION=2 &&
@@ -233,7 +233,7 @@ uv run python -m evals.cli run --suite-filter retrieval --collection-version 2 &
 uv run shopassist alias --version 2
 ```
 
-A rebuild rejects changes to the reviewed product IDs, embedded text or prices. Use separate volumes for a different catalog. Metadata such as ratings updates in Postgres after indexing succeeds. The standalone `ingest --catalog-only` command writes every valid product directly to Postgres, including products without reviews. Use it only for a standalone catalog or metadata updates that leave the index consistent.
+Postgres `catalog.products` updates changed rows (including price and metadata) after Qdrant indexing succeeds. The standalone `ingest --catalog-only` command writes every valid product directly to Postgres, including products without reviews. Use it only for a standalone catalog or metadata updates that leave the index consistent.
 
 ### Running evaluations
 

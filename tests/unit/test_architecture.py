@@ -5,9 +5,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+from pydantic import BaseModel
+
 from shopassist.agents.specs import SPECS
 from shopassist.agents.tools.registry import ItemsArgs
 from shopassist.agents.worker import build_worker
+from shopassist.config import Settings
 from tests.fakes.llm import ScriptedChatModel
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -72,6 +75,30 @@ def test_every_module_imports_without_network() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def _settings_env_names(model: type[BaseModel], prefix: str = "") -> set[str]:
+    names: set[str] = set()
+    for field_name, field in model.model_fields.items():
+        annotation = field.annotation
+        if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+            names |= _settings_env_names(annotation, f"{prefix}{field_name.upper()}__")
+        else:
+            names.add(f"{prefix}{field_name.upper()}")
+    return names
+
+
+def _env_example_names() -> set[str]:
+    lines = (ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    return {
+        line.split("=", 1)[0].strip()
+        for line in lines
+        if line.strip() and not line.lstrip().startswith("#")
+    }
+
+
+def test_env_example_matches_settings() -> None:
+    assert _env_example_names() == _settings_env_names(Settings) | {"COMPOSE_PROJECT_NAME"}
 
 
 def test_no_tool_lets_the_model_pass_an_identity() -> None:
