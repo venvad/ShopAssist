@@ -101,7 +101,9 @@ async def ingest(
     qdrant_settings: QdrantSettings,
     review_cap: int,
 ) -> IngestReport:
-    """Build a new index for the reviewed catalog. Only the first build creates aliases."""
+    """Load the reviewed catalog into Postgres and `*_v{version}`. Only the first build creates
+    aliases; re-running a version upserts by deterministic ID and repairs an interrupted build.
+    """
     started = time.monotonic()
     products_alias = qdrant_settings.products_alias
     reviews_alias = qdrant_settings.reviews_alias
@@ -109,10 +111,6 @@ async def ingest(
         alias: qdrant.versioned_collection(alias, version)
         for alias in (products_alias, reviews_alias)
     }
-    for collection in targets.values():
-        if await deps.qdrant.collection_exists(collection):
-            msg = f"{collection} already exists. Choose an unused --version."
-            raise IngestionError(msg)
 
     review_set = await asyncio.to_thread(load_reviews, reviews_path, review_cap)
     product_set = await asyncio.to_thread(load_products, products_path, review_set.by_product)
@@ -123,17 +121,6 @@ async def ingest(
 
     if not products or not reviews:
         msg = "No valid products with reviews. Check the input files."
-        raise IngestionError(msg)
-    # A candidate index shares the live Postgres catalog, including its price filters.
-    stored = await deps.catalog.get_many(await deps.catalog.list_asins())
-    if stored and (
-        stored.keys() != product_set.products.keys()
-        or any(
-            (stored[p.asin].price, product_text(stored[p.asin])) != (p.price, product_text(p))
-            for p in products
-        )
-    ):
-        msg = "The indexed products differ from the current catalog. Use a separate dataset."
         raise IngestionError(msg)
 
     product_docs = [_product_doc(p) for p in products]
@@ -213,7 +200,7 @@ async def switch_aliases(
         # Versions built before the completion marker remain available for rollback.
         metadata = (await client.get_collection(collection)).config.metadata or {}
         if metadata.get("ingest_complete") is False:
-            msg = f"{collection} is incomplete. Ingest a fresh version."
+            msg = f"{collection} is incomplete. Re-run `shopassist ingest` for this version."
             raise IngestionError(msg)
     await qdrant.set_aliases(client, targets)
     return targets
@@ -225,8 +212,8 @@ async def _index_collection(
     docs: Sequence[_IndexDocument],
     indexes: Mapping[str, models.PayloadSchemaType],
 ) -> int:
-    """Embed into a new collection and verify every point was indexed."""
-    await qdrant.create_collection(deps.qdrant, collection, EMBEDDING_DIM, indexes)
+    """Embed and upsert `docs` into `collection`, verifying the final point count."""
+    await qdrant.ensure_collection(deps.qdrant, collection, EMBEDDING_DIM, indexes)
     for number, batch in enumerate(batched(docs, EMBED_BATCH_SIZE, strict=False), start=1):
         texts = [doc.text for doc in batch]
         dense, sparse = await asyncio.gather(

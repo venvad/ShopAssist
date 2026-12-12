@@ -62,7 +62,7 @@ def _build_parser() -> argparse.ArgumentParser:
     ingest_cmd.add_argument(
         "--version",
         type=_parse_positive_int,
-        help="unused index version N for products_vN/reviews_vN",
+        help="index version N for products_vN/reviews_vN",
     )
     ingest_cmd.add_argument("--products", type=Path, help="defaults to DATA__PRODUCTS_PATH")
     ingest_cmd.add_argument("--reviews", type=Path, help="defaults to DATA__REVIEWS_PATH")

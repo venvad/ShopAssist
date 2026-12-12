@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from typing import Any
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from pydantic import SecretStr
@@ -72,16 +73,20 @@ async def test_a_langsmith_failure_is_logged_not_raised() -> None:
     assert (entry["trace_id"], entry["key"], entry["exc_info"]) == (str(trace_id), "thumbs", True)
 
 
-async def test_a_client_needs_both_the_tracing_switch_and_a_key() -> None:
+@patch("shopassist.infra.langsmith.Client")
+async def test_a_client_needs_both_the_tracing_switch_and_a_key(factory: Any) -> None:
     key = SecretStr("lsv2-test")
     cases = [
-        Settings(_env_file=None, langsmith_tracing=True),
+        Settings(_env_file=None, langsmith_tracing=True, langsmith_api_key=None),
         Settings(_env_file=None, langsmith_tracing=False, langsmith_api_key=key),
     ]
     for settings in cases:
         async with create_client(settings) as client:
             assert client is None
 
+    factory.assert_not_called()
     on = Settings(_env_file=None, langsmith_tracing=True, langsmith_api_key=key)
-    async with create_client(on) as client:  # built without contacting LangSmith
-        assert client is not None
+    async with create_client(on) as client:
+        factory.assert_called_once_with(api_key=key.get_secret_value())
+        assert client is factory.return_value
+    client.flush.assert_called_once_with()

@@ -89,7 +89,7 @@ async def test_price_limit_applies_inside_both_prefetches(
     Filtering only the fused top 20 would return nothing here.
     """
     collection = "price_filter_test"
-    await qdrant_layout.create_collection(
+    await qdrant_layout.ensure_collection(
         qdrant, collection, EMBEDDING_DIM, qdrant_layout.PRODUCT_INDEXES
     )
     texts = {f"B0EXPENSE{i:02d}": "studio headphones studio headphones" for i in range(25)}

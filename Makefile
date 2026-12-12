@@ -14,11 +14,11 @@ migrate:  ## Apply database migrations as the migrator role (DB__MIGRATOR_DSN)
 	uv run alembic upgrade head
 
 seed: export LLM__FAKE = true
-seed: migrate  ## First offline setup only, on the fixture stack from `make dev`
+seed: migrate  ## Load the synthetic fixtures offline and seed inventory (stack from `make dev`)
 	uv run shopassist ingest --version $(VERSION) --products $(FIXTURES)/products.jsonl --reviews $(FIXTURES)/reviews.jsonl
 	uv run shopassist seed-inventory
 
-ingest:  ## Ingest DATA__PRODUCTS_PATH / DATA__REVIEWS_PATH into an unused VERSION
+ingest:  ## Ingest DATA__PRODUCTS_PATH / DATA__REVIEWS_PATH into version VERSION (real embeddings unless LLM__FAKE=true)
 	uv run shopassist ingest --version $(VERSION)
 
 token:  ## Print a bearer token for USER (default: alice; e.g. make token USER=bob)

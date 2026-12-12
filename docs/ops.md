@@ -156,7 +156,7 @@ Migrations must stay backward compatible (expand, deploy, then contract in a lat
 
 ## Rollback
 
-The ECS circuit breaker rolls back an unhealthy service rollout. A later smoke-test failure leaves the new tasks running. The check requires a product search, the Mix Hero earbuds card (B09Y1PXP1N) and a final answer naming the brand. If you change catalogs, update the query and expected product together. Inspect the failure and roll back manually when needed. To roll back manually (`shopassist-ui` works the same way):
+The ECS circuit breaker rolls back an unhealthy service rollout. A later smoke-test failure leaves the new tasks running. The check requires a `search_products` tool call, a completed non-empty answer, and at least one returned product card. Inspect the failure and roll back manually when needed. To roll back manually (`shopassist-ui` works the same way):
 
 ```bash
 aws ecs list-task-definitions --family-prefix shopassist-api --sort DESC --max-items 5
@@ -180,7 +180,7 @@ uv run python -m evals.cli run --suite full --suite-filter retrieval --collectio
 uv run shopassist alias --version 2
 ```
 
-Use an unused version in all three commands, including after a failed build. Keep the previous version for rollback. If the prior version was 1, `uv run shopassist alias --version 1` restores both Qdrant aliases. Product metadata in Postgres stays current. Older versions lack a completion marker, so verify the target was previously serving traffic.
+Use a new version when reindexing so the previous version remains available for rollback; if a build is interrupted mid-run, re-running the same version repairs it in place before `shopassist alias` promotes it. If the prior version was 1, `uv run shopassist alias --version 1` restores both Qdrant aliases. Product metadata in Postgres stays current. Older versions lack a completion marker, so verify the target was previously serving traffic.
 
 ## Remove stock from unpriced products
 
